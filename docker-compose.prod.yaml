@@ -34,9 +34,7 @@ services:
       - ./.env
     ports:
       - "8090:8090"
-    # marks the service unhealthy when /health/ping stops answering (the
-    # process hangs but does not exit, so restart: always never acts);
-    # visible in `docker ps`. Docker does not restart unhealthy containers
+    # unhealthy when /health/ping stops answering (shown in docker ps)
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8090/health/ping', timeout=10)"]
       interval: 60s
