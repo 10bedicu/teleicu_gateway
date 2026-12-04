@@ -60,6 +60,10 @@ VitalSignsCoding = Coding(
     display="Vital Signs",
 )
 
+HL7_OBSERVATION_INTERPRETATION_SYSTEM = (
+    "http://terminology.hl7.org/CodeSystem/v3-ObservationInterpretation"
+)
+
 
 class ReferenceRange(BaseModel):
     min: float | None = None
@@ -78,7 +82,7 @@ class ObservationWriteSpec(BaseModel):
     value: ObservationValue
     note: str | None = None
     reference_range: list[ReferenceRange] = []
-    interpretation: str | None = None
+    interpretation: dict = {}
 
 
 class Status(str, Enum):

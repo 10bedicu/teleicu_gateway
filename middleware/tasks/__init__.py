@@ -3,7 +3,10 @@ from celery.schedules import crontab
 from django.conf import settings
 
 from middleware.tasks.automated_observations import automated_observations
-from middleware.tasks.observations_s3_dump import observations_s3_dump
+from middleware.tasks.observations_s3_dump import (
+    OBSERVATIONS_S3_DUMP_INTERVAL,
+    observations_s3_dump,
+)
 from middleware.tasks.store_camera_statuses import store_camera_statuses
 
 
@@ -17,9 +20,9 @@ def setup_periodic_tasks(sender, **kwargs):
             name="run-automated-observations",
         )
 
-    # Run observations_s3_dump every 30 seconds
+    # Run observations_s3_dump every 30 minutes
     sender.add_periodic_task(
-        30.0,
+        OBSERVATIONS_S3_DUMP_INTERVAL * 60,
         observations_s3_dump.s(),
         name="dump-observations-to-s3",
     )
