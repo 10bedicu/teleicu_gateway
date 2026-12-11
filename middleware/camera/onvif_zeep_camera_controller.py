@@ -1,11 +1,15 @@
 import logging
 
 from django.conf import settings
+import requests
 from onvif import ONVIFCamera, ONVIFError
 from zeep.transports import Transport
 
 from middleware.camera.abstract_camera import AbstractCameraController
-from middleware.camera.exceptions import InvalidCameraCredentialsException
+from middleware.camera.exceptions import (
+    CameraUnreachableException,
+    InvalidCameraCredentialsException,
+)
 from middleware.camera.types import CameraAsset
 from middleware.camera.utils import wait_for_movement_completion
 
@@ -38,6 +42,9 @@ class OnvifZeepCameraController(AbstractCameraController):
             if "credentials" in err.reason:
                 raise InvalidCameraCredentialsException(detail=formatted_error)
             raise err
+        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as err:
+            logger.error("Camera %s:%s did not answer: %s", req.hostname, req.port, err)
+            raise CameraUnreachableException from err
 
         media = cam.create_media_service()
 

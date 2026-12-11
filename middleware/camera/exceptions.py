@@ -8,6 +8,12 @@ class InvalidCameraCredentialsException(APIException):
     default_code = "camera_error"
 
 
+class CameraUnreachableException(APIException):
+    status_code = status.HTTP_504_GATEWAY_TIMEOUT
+    default_detail = "Camera did not answer"
+    default_code = "camera_error"
+
+
 class CameraMovementTimeoutException(APIException):
     status_code = status.HTTP_504_GATEWAY_TIMEOUT
     default_detail = "Camera did not finish moving in time"
