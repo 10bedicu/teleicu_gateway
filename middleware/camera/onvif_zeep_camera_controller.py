@@ -18,6 +18,13 @@ logger = logging.getLogger(__name__)
 NO_ERROR = (
     "noerror",
 )
+# ONVIFError wraps the requests error as text; these mean the camera did not answer
+UNREACHABLE_MARKERS = ("timed out", "Max retries exceeded", "Connection refused", "Failed to establish a new connection")
+
+
+def _is_unreachable(reason: str) -> bool:
+    return any(marker in reason for marker in UNREACHABLE_MARKERS)
+
 class OnvifZeepCameraController(AbstractCameraController):
     def __init__(self, req: CameraAsset) -> None:
         try:
@@ -32,6 +39,13 @@ class OnvifZeepCameraController(AbstractCameraController):
                     operation_timeout=settings.CAMERA_REQUEST_TIMEOUT,
                 ),
             )
+            media = cam.create_media_service()
+
+            logger.debug("Create ptz service object")
+            ptz = cam.create_ptz_service()
+
+            logger.debug("Get profiles")
+            media_profile = media.GetProfiles()[0]
         except ONVIFError as err:
             formatted_error = f"{err.reason=}, {err.code=}"
             logger.error(
@@ -39,20 +53,14 @@ class OnvifZeepCameraController(AbstractCameraController):
                 req,
                 formatted_error,
             )
-            if "credentials" in err.reason:
+            if "credentials" in str(err.reason):
                 raise InvalidCameraCredentialsException(detail=formatted_error)
+            if _is_unreachable(str(err.reason)):
+                raise CameraUnreachableException from err
             raise err
         except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as err:
             logger.error("Camera %s:%s did not answer: %s", req.hostname, req.port, err)
             raise CameraUnreachableException from err
-
-        media = cam.create_media_service()
-
-        logger.debug("Create ptz service object")
-        ptz = cam.create_ptz_service()
-
-        logger.debug("Get profiles")
-        media_profile = media.GetProfiles()[0]
 
         self.cam = cam
         self.camera_ptz = ptz
