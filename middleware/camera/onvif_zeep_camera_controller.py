@@ -2,6 +2,7 @@ import logging
 
 from django.conf import settings
 from onvif import ONVIFCamera, ONVIFError
+from zeep.transports import Transport
 
 from middleware.camera.abstract_camera import AbstractCameraController
 from middleware.camera.exceptions import InvalidCameraCredentialsException
@@ -17,7 +18,15 @@ class OnvifZeepCameraController(AbstractCameraController):
     def __init__(self, req: CameraAsset) -> None:
         try:
             cam = ONVIFCamera(
-                req.hostname, req.port, req.username, req.password, settings.WSDL_PATH
+                req.hostname,
+                req.port,
+                req.username,
+                req.password,
+                settings.WSDL_PATH,
+                transport=Transport(
+                    timeout=settings.CAMERA_REQUEST_TIMEOUT,
+                    operation_timeout=settings.CAMERA_REQUEST_TIMEOUT,
+                ),
             )
         except ONVIFError as err:
             formatted_error = f"{err.reason=}, {err.code=}"

@@ -232,6 +232,11 @@ WSDL_PATH = Path(onvif.__file__).parent.parent / "wsdl"
 
 CAMERA_LOCK_KEY = "CAMERA_LOCK_KEY"
 CAMERA_LOCK_TIMEOUT = env.int("CAMERA_LOCK_TIMEOUT", default=120)
+# Seconds a single ONVIF request may take, and a move may take to finish.
+# Without them one camera that never answers blocks the shared sync worker
+# thread and with it every request to the gateway.
+CAMERA_REQUEST_TIMEOUT = env.int("CAMERA_REQUEST_TIMEOUT", default=10)
+CAMERA_MOVE_TIMEOUT = env.int("CAMERA_MOVE_TIMEOUT", default=30)
 
 
 # s3
