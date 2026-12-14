@@ -1,9 +1,9 @@
+import json
 import logging
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Union
 
 import boto3
-from botocore.exceptions import NoCredentialsError, PartialCredentialsError
 from django.conf import settings
 from django.core.cache import cache
 from django.utils.timezone import make_aware, now
@@ -23,6 +23,8 @@ from middleware.observation.types import (
     Coding,
     BloodPressure,
     ReferenceRange,
+    Interpretation,
+    HL7_OBSERVATION_INTERPRETATION_SYSTEM,
 )
 
 logger = logging.getLogger(__name__)
@@ -274,26 +276,45 @@ OBSERVATION_TYPES_FOR_AUTOMATED_OBSERVATIONS = [
 ]
 
 
-def normalize_interpretation(interpretation: str | None) -> str | None:
-    if interpretation is None or interpretation.strip() == "":
-        return None
-    if interpretation.lower() == "na" or interpretation.lower() == "n/a":
-        return None
-    return interpretation
+INTERPRETATION_CODES = {
+    Interpretation.NORMAL: Coding(
+        code="N", system=HL7_OBSERVATION_INTERPRETATION_SYSTEM, display="Normal"
+    ),
+    Interpretation.LOW: Coding(
+        code="L", system=HL7_OBSERVATION_INTERPRETATION_SYSTEM, display="Low"
+    ),
+    Interpretation.HIGH: Coding(
+        code="H", system=HL7_OBSERVATION_INTERPRETATION_SYSTEM, display="High"
+    ),
+}
 
 
-def get_reference_ranges(data: BloodPressure | Observation):
-    results: list[ReferenceRange] = []
+def get_interpretation(interpretation: Interpretation | None) -> dict:
+    coding = INTERPRETATION_CODES.get(interpretation)
+    if not coding:
+        return {}
+    return {
+        "display": coding.display,
+        "code": coding.model_dump(exclude_none=True),
+        # care flags a reading as abnormal only when highlight is set
+        "highlight": interpretation != Interpretation.NORMAL,
+    }
+
+
+def get_reference_ranges(data: BloodPressure | Observation) -> list[ReferenceRange]:
+    # care treats a range as the interpretation for values within [min, max],
+    # so the monitor's alarm limits are sent as a single normal range
+    if data.low_limit is None and data.high_limit is None:
+        return []
     unit = UNIT_CODES.get(data.unit)["code"] if data.unit else None
-    if data.low_limit:
-        results.append(
-            ReferenceRange(min=data.low_limit, unit=unit, interpretation="low")
+    return [
+        ReferenceRange(
+            min=data.low_limit,
+            max=data.high_limit,
+            unit=unit,
+            interpretation="normal",
         )
-    if data.high_limit:
-        results.append(
-            ReferenceRange(max=data.high_limit, unit=unit, interpretation="high")
-        )
-    return results
+    ]
 
 
 def get_blood_pressure_observation(
@@ -307,8 +328,8 @@ def get_blood_pressure_observation(
             value=data.value and str(int(data.value)),
             unit=data.unit and UNIT_CODES.get(data.unit),
         ),
-        interpretation=normalize_interpretation(data.interpretation),
-        reference_ranges=get_reference_ranges(data),
+        interpretation=get_interpretation(data.interpretation),
+        reference_range=get_reference_ranges(data),
     )
 
 
@@ -395,8 +416,8 @@ def get_entries_for_automated_observations(
                 effective_datetime=observation_time,
                 value_type=value_type,
                 value=ObservationValue(value=value, unit=unit),
-                interpretation=normalize_interpretation(observation.interpretation),
-                reference_ranges=get_reference_ranges(observation),
+                interpretation=get_interpretation(observation.interpretation),
+                reference_range=get_reference_ranges(observation),
             )
         )
     return results
@@ -463,7 +484,10 @@ def get_observations_from_redis():
     sorted_keys = sorted(observation_keys, key=extract_datetime)
     observations = []
     for key in sorted_keys:
-        observations.extend(cache.get(key))
+        # the key may have expired between the keys() scan and this read
+        cached_observations = cache.get(key)
+        if cached_observations:
+            observations.extend(cached_observations)
     return observations
 
 
@@ -507,24 +531,34 @@ def generate_static_observations(observation_list: List[Observation]):
     )
 
 
-def get_data_for_s3_dump():
-    observations = get_observations_from_redis()
+def get_data_for_s3_dump() -> tuple[list[str], list[Observation]]:
+    """
+    Returns the redis keys that only hold stale observations along with those
+    observations, so the keys can be deleted once the dump is uploaded.
+    """
     stale_time = now() - timedelta(minutes=settings.AUTOMATED_OBSERVATIONS_INTERVAL)
+    observation_keys = cache.keys(f"{settings.REDIS_OBSERVATIONS_KEY}*")
 
-    if not observations:
-        return None
-    observation_data_to_dump: List[Observation] = []
+    keys: list[str] = []
+    observation_data_to_dump: list[Observation] = []
+    for key in sorted(observation_keys, key=extract_datetime):
+        cached_observations = cache.get(key)
+        if not cached_observations:
+            continue
+        parsed_observations = [
+            Observation.model_validate(observation)
+            for observation in cached_observations
+        ]
+        if all(
+            observation.taken_at < stale_time for observation in parsed_observations
+        ):
+            keys.append(key)
+            observation_data_to_dump.extend(parsed_observations)
 
-    # for makimg dumps we just use all the stale data
-    for observation in observations:
-        parsed_observation = Observation.model_validate(observation)
-        if parsed_observation.taken_at < stale_time:
-            observation_data_to_dump.append(parsed_observation)
-
-    return observation_data_to_dump
+    return keys, observation_data_to_dump
 
 
-def make_data_dump_to_s3(request: DataDumpRequest):
+def make_data_dump_to_s3(request: DataDumpRequest) -> bool:
     check_in_id: Optional[str] = None
 
     if request.monitor_options:
@@ -549,11 +583,11 @@ def make_data_dump_to_s3(request: DataDumpRequest):
         ]
         if not data:
             logger.info("No data to upload to S3")
-            return
+            return False
         s3.put_object(
             Bucket=settings.S3_BUCKET_NAME,
             Key=request.key,
-            Body=data,
+            Body=json.dumps(data).encode(),
             ContentType="application/json",
         )
         logger.info("Successfully uploaded data to S3")
@@ -564,22 +598,20 @@ def make_data_dump_to_s3(request: DataDumpRequest):
                 monitor_slug=request.monitor_options.slug,
                 status=MonitorStatus.OK,
             )
-    except (NoCredentialsError, PartialCredentialsError) as e:
-        logger.error("Failed to upload data to S3 due to credential issues")
-        if request.monitor_options and check_in_id:
-            capture_checkin(
-                check_in_id=check_in_id,
-                monitor_slug=request.monitor_options.slug,
-                status=MonitorStatus.ERROR,
-            )
-        logger.error(e)
-
+        return True
     except Exception as e:
-        logger.error("Failed to upload data to S3")
+        # botocore errors can embed the whole request body, so keep the log line short
+        logger.error(
+            "Failed to upload %d observations to S3 (key=%s): %s: %s",
+            len(request.data),
+            request.key,
+            type(e).__name__,
+            str(e)[:200],
+        )
         if request.monitor_options and check_in_id:
             capture_checkin(
                 check_in_id=check_in_id,
                 monitor_slug=request.monitor_options.slug,
                 status=MonitorStatus.ERROR,
             )
-        logger.error(e)
+        return False

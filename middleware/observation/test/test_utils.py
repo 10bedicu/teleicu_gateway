@@ -6,6 +6,7 @@ from sentry_sdk.crons.consts import MonitorStatus
 from middleware.observation.test.util_factory import ObservationFactory
 from middleware.observation.types import DataDumpRequest, MonitorOptions
 from middleware.observation.utils import make_data_dump_to_s3
+from middleware.tasks.observations_s3_dump import observations_s3_dump
 
 
 class TestUtils(UnitTest):
@@ -32,9 +33,10 @@ class TestUtils(UnitTest):
         )
 
         # Execute
-        make_data_dump_to_s3(request)
+        uploaded = make_data_dump_to_s3(request)
 
         # Assert
+        self.assertTrue(uploaded)
         mock_boto3_client.assert_called_once()
         mock_s3.put_object.assert_called_once()
         self.assertEqual(mock_capture_checkin.call_count, 2)
@@ -48,3 +50,28 @@ class TestUtils(UnitTest):
             monitor_slug="test-slug",
             status=MonitorStatus.OK,
         )
+
+
+@patch("middleware.tasks.observations_s3_dump.cache")
+@patch("middleware.tasks.observations_s3_dump.make_data_dump_to_s3")
+@patch("middleware.tasks.observations_s3_dump.get_data_for_s3_dump")
+class TestObservationsS3Dump(UnitTest):
+    keys = ("observations_2026-12-01 13:01:00.000000",)
+
+    def test_deletes_dumped_keys_after_upload(
+        self, mock_get_data, mock_upload, mock_cache
+    ):
+        mock_get_data.return_value = (self.keys, [ObservationFactory()])
+        mock_upload.return_value = True
+
+        observations_s3_dump()
+
+        mock_cache.delete_many.assert_called_once_with(self.keys)
+
+    def test_keeps_keys_when_upload_fails(self, mock_get_data, mock_upload, mock_cache):
+        mock_get_data.return_value = (self.keys, [ObservationFactory()])
+        mock_upload.return_value = False
+
+        observations_s3_dump()
+
+        mock_cache.delete_many.assert_not_called()
