@@ -5,7 +5,8 @@ from django.conf import settings
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from pydantic import ValidationError
 from rest_framework import status, viewsets
-from rest_framework.decorators import action, authentication_classes
+from rest_framework.decorators import action
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 from common.authentication import CareAuthentication
@@ -32,12 +33,14 @@ logger = logging.getLogger(__name__)
     ),
 )
 class MiddlewareStreamViewSet(viewsets.ViewSet):
+    authentication_classes = [CareAuthentication]
+    permission_classes = [IsAuthenticated]
+
     @extend_schema(
         request=VideoStreamRequest,
         responses={200: StreamResponse},
     )
     @action(detail=False, methods=["post"], url_path="getToken/videoFeed")
-    @authentication_classes([CareAuthentication])
     def get_video_feed_stream_token(self, request):
         try:
             request = VideoStreamRequest.model_validate(request.data)
@@ -62,7 +65,6 @@ class MiddlewareStreamViewSet(viewsets.ViewSet):
         responses={200: StreamResponse},
     )
     @action(detail=False, methods=["post"], url_path="getToken/vitals")
-    @authentication_classes([CareAuthentication])
     def get_vital_stream_token(self, request):
         try:
             request = VitalSteamRequest.model_validate(request.data)
@@ -82,11 +84,19 @@ class MiddlewareStreamViewSet(viewsets.ViewSet):
 
         return Response({"token": {middleware_token}}, status=status.HTTP_200_OK)
 
+    # Public: the stream server calls this to check a token minted above, and
+    # that token, in the body, is the credential.
     @extend_schema(
         request=VerifyStreamTokenRequest,
         responses={200: StreamResponse},
     )
-    @action(detail=False, methods=["post"], url_path="verifyToken")
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="verifyToken",
+        authentication_classes=[],
+        permission_classes=[AllowAny],
+    )
     def validate_stream_token(self, request):
         try:
             request = VerifyStreamTokenRequest.model_validate(request.data)

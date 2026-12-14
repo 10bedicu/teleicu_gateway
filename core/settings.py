@@ -168,8 +168,9 @@ WHITENOISE_MANIFEST_STRICT = False
 
 
 REST_FRAMEWORK = {
+    # Closed by default: an endpoint is public only if it says so itself.
     "DEFAULT_PERMISSION_CLASSES": [
-        "rest_framework.permissions.AllowAny",
+        "rest_framework.permissions.IsAuthenticated",
     ],
     "DEFAULT_AUTHENTICATION_CLASSES": [
         "rest_framework.authentication.BasicAuthentication",

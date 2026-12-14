@@ -6,7 +6,12 @@ from channels.layers import get_channel_layer
 from django.conf import settings
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
-from rest_framework.decorators import api_view, authentication_classes
+from rest_framework.decorators import (
+    api_view,
+    authentication_classes,
+    permission_classes,
+)
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 from common.authentication import CareAuthentication
@@ -30,18 +35,22 @@ blood_pressure_data: Dict[DeviceID, Observation] = {}
 )
 @api_view(["GET"])
 @authentication_classes([CareAuthentication])
+@permission_classes([IsAuthenticated])
 def device_statuses(request):
     statuses = redis_manager.get_redis_items(settings.MONITOR_STATUS_KEY)
 
     return Response(statuses, status=status.HTTP_200_OK)
 
 
+# Public: posted by the vitals collector inside the deployment; nginx answers
+# 404 to outside callers.
 @extend_schema(
     request=ObservationList,
     responses={200: {}},
     description="Endpoint used by Cns to pass vitals fetched from devices",
 )
 @api_view(["POST"])
+@permission_classes([AllowAny])
 def update_observations(request):
     data = flatten_observations(request.data)
     store_and_send_observations(data)
