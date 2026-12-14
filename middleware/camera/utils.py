@@ -1,11 +1,12 @@
 import functools
 import logging
-from time import sleep
+from time import monotonic, sleep
 
 from django.conf import settings
 from django.core.cache import cache
 from drf_spectacular.utils import OpenApiParameter
 
+from middleware.camera.exceptions import CameraMovementTimeoutException
 from middleware.observation.types import DeviceID
 
 logger = logging.getLogger(__name__)
@@ -28,6 +29,7 @@ def wait_for_movement_completion(func):
     @functools.wraps(func)
     def wrapper_wait_for_movement_completion(self, *args, **kwargs):
         response = func(self, *args, **kwargs)
+        deadline = monotonic() + settings.CAMERA_MOVE_TIMEOUT
 
         # Poll the status of the camera's movement
         while True:
@@ -38,6 +40,10 @@ def wait_for_movement_completion(func):
             if status.MoveStatus.PanTilt == "IDLE" and status.MoveStatus.Zoom == "IDLE":
                 logger.info("Movement completed.")
                 break
+
+            if monotonic() >= deadline:
+                logger.warning("Camera did not report IDLE within %ss", settings.CAMERA_MOVE_TIMEOUT)
+                raise CameraMovementTimeoutException
 
             # Sleep for a short period before checking the status again
             sleep(0.5)
