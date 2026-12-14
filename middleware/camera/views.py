@@ -4,9 +4,11 @@ from django.conf import settings
 from drf_spectacular.utils import extend_schema
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.exceptions import ValidationError
 
+from common.authentication import CareAuthentication
 from middleware.camera.exceptions import CameraLockedException
 from middleware.camera.onvif_zeep_camera_controller import OnvifZeepCameraController
 from middleware.camera.types import (
@@ -27,6 +29,9 @@ logger = logging.getLogger(__name__)
 
 @extend_schema(tags=["Camera Operations"])
 class CameraViewSet(viewsets.ViewSet):
+    authentication_classes = [CareAuthentication]
+    permission_classes = [IsAuthenticated]
+
     def _return_if_camera_locked(self, device_id, raise_error=False):
         state = is_camera_locked(device_id)
         if state and raise_error:

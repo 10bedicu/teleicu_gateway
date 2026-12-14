@@ -6,7 +6,8 @@ from django.shortcuts import render
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import status, viewsets
-from rest_framework.decorators import action, api_view
+from rest_framework.decorators import action, api_view, permission_classes
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 from middleware.models import Asset
@@ -32,6 +33,8 @@ from middleware.utils import _get_headers, generate_jwt
     ),
 )
 class MiddlewareHealthViewSet(viewsets.ViewSet):
+    permission_classes = [AllowAny]
+
     @extend_schema(
         responses={200: PingResponse},
     )
@@ -109,12 +112,14 @@ class MiddlewareHealthViewSet(viewsets.ViewSet):
             )
 
 
+# Public: the CARE user token in the body is the credential; CARE verifies it.
 @extend_schema(
     request=VerifyTokenRequest,
     responses={200: VerifyTokenResponse},
     description="Endpoint to very care jwt tokens",
 )
 @api_view(["POST"])
+@permission_classes([AllowAny])
 def verify_token(request):
     request = VerifyTokenRequest.model_validate(request.data)
 

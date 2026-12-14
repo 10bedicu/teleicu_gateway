@@ -7,6 +7,7 @@ from channels.exceptions import DenyConnection
 from channels.middleware import BaseMiddleware
 from django.conf import settings
 from django.core.cache import cache
+from drf_spectacular.extensions import OpenApiAuthenticationExtension
 from jwt.exceptions import ExpiredSignatureError, InvalidTokenError
 from rest_framework import HTTP_HEADER_ENCODING
 from rest_framework_simplejwt.authentication import JWTAuthentication
@@ -54,7 +55,7 @@ class CareAuthentication(JWTAuthentication):
     def get_public_key(self, url):
         public_key_json = cache.get(jwk_response_cache_key(url))
         if not public_key_json:
-            res = requests.get(url)
+            res = requests.get(url, timeout=settings.CARE_API_TIMEOUT)
             res.raise_for_status()
             public_key_json = res.json()
             cache.set(jwk_response_cache_key(url), public_key_json, timeout=60 * 5)
@@ -118,9 +119,24 @@ class CareAuthentication(JWTAuthentication):
         try:
             return self.open_id_authenticate(url, raw_token)
         except Exception as e:
-            logger.info(e, "Token: ", raw_token)
+            logger.info("CARE token rejected: %s", e)
 
         raise InvalidToken({"detail": "Given token not valid for any token type"})
+
+
+class CareAuthenticationScheme(OpenApiAuthenticationExtension):
+    """Describes CareAuthentication in the API docs."""
+
+    target_class = CareAuthentication
+    name = "careAuth"
+
+    def get_security_definition(self, auto_schema):
+        return {
+            "type": "apiKey",
+            "in": "header",
+            "name": "Authorization",
+            "description": "`Care_Bearer <token>`, a JWT signed by CARE.",
+        }
 
 
 class TokenAuthMiddleware(BaseMiddleware):
